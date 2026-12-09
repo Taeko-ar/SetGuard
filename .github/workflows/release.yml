@@ -52,7 +52,8 @@ jobs:
       - name: Apply release version
         env:
           VERSION: ${{ steps.next_version.outputs.version }}
-        run: sed -i "s/^## Version:.*/## Version: $VERSION/" SetGuard/SetGuard.toc
+        run: |
+          sed -i "s/^## Version:.*/## Version: $VERSION/" SetGuard/SetGuard.toc
 
       - name: Build zip
         env:
