@@ -20,9 +20,16 @@ local function typedDelete(box)
   return strupper(strtrim(box:GetText() or "")) == strupper(DELETE_ITEM_CONFIRM_STRING)
 end
 
--- Look: flat and dark, thin border (List.lua uses these too) -----------------------------------------------------
+-- Look: flat and dark, thin border, like TUF (List.lua uses these too) ----------------------------------------------
+-- Only when TUF will load (installed and enabled); otherwise Blizzard's templates and borders. TUF may load after
+-- SetGuard, so this asks the addon list, not IsAddOnLoaded.
 
 local WHITE = "Interface\\Buttons\\WHITE8x8"
+local tufFound, _, _, _, tufLoadable = pcall((C_AddOns or _G).GetAddOnInfo, "TUF")
+ns.tuf = tufFound and tufLoadable and true or false
+ns.DIALOG = { bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+  edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", tile = true, tileSize = 32, edgeSize = 32,
+  insets = { left = 11, right = 12, top = 12, bottom = 11 } }
 
 function ns.flat(f, r)
   f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
@@ -30,7 +37,21 @@ function ns.flat(f, r)
   f:SetBackdropBorderColor(0.3, 0.3, 0.33, 1)
 end
 
+-- Single-line text box: flat with TUF, Blizzard's input box without it.
+function ns.editBox(parent)
+  local e = CreateFrame("EditBox", nil, parent, ns.tuf and "BackdropTemplate" or "InputBoxTemplate")
+  if ns.tuf then ns.flat(e, 0) end
+  return e
+end
+
 function ns.button(parent, label, width, onClick)
+  if not ns.tuf then
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(width, 22)
+    b:SetText(label)
+    b:SetScript("OnClick", function() onClick() end)
+    return b
+  end
   local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
   b:SetSize(width, 22)
   ns.flat(b, 0.12)
@@ -51,11 +72,10 @@ local function newDialog(name, okLabel, onOK, onCancel)
   d:SetToplevel(true)
   d:EnableMouse(true)
   d:SetWidth(340)
-  ns.flat(d, 0.04)
+  if ns.tuf then ns.flat(d, 0.04) else d:SetBackdrop(ns.DIALOG) end
   d.text = d:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  d.box = CreateFrame("EditBox", nil, d, "BackdropTemplate")
+  d.box = ns.editBox(d)
   d.box:SetSize(130, 22)
-  ns.flat(d.box, 0)
   d.box:SetFontObject(ChatFontNormal)
   d.box:SetTextInsets(6, 6, 0, 0)
   d.box:SetJustifyH("CENTER")

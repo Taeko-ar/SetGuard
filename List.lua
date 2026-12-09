@@ -6,7 +6,20 @@ local L = ns.L
 
 local ROW = 22
 
+local INSET = { bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+  edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 16,
+  insets = { left = 4, right = 4, top = 4, bottom = 4 } }
+
+-- Flat with TUF; without it, Blizzard's dialog border (the window, alpha < 1) or a tooltip border (the lists).
 local function backdrop(f, alpha)
+  if not ns.tuf then
+    f:SetBackdrop(alpha < 1 and ns.DIALOG or INSET)
+    if alpha == 1 then
+      f:SetBackdropColor(0, 0, 0, 0.6)
+      f:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+    end
+    return
+  end
   f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
   f:SetBackdropColor(0.04, 0.04, 0.05, alpha)
   f:SetBackdropBorderColor(0.25, 0.25, 0.28, 1)
@@ -28,22 +41,24 @@ backdrop(f, 0.95)
 tinsert(UISpecialFrames, "SetGuardFrame") -- Esc closes it
 
 local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-title:SetPoint("TOP", 0, -8)
+title:SetPoint("TOP", 0, ns.tuf and -8 or -14) -- below the dialog border
 title:SetText("SetGuard")
--- Close: flat square with a thin X, like the window
-local close = CreateFrame("Button", nil, f, "BackdropTemplate")
-close:SetSize(20, 20)
+-- Close: flat square with a thin X, like the window (Blizzard's close button without TUF)
+local close = CreateFrame("Button", nil, f, ns.tuf and "BackdropTemplate" or "UIPanelCloseButton")
+close:SetSize(ns.tuf and 20 or 24, ns.tuf and 20 or 24)
 close:SetPoint("TOPRIGHT", -6, -6)
-backdrop(close, 1)
-for _, angle in ipairs({ 45, -45 }) do
-  local line = close:CreateTexture(nil, "ARTWORK")
-  line:SetSize(14, 1.5)
-  line:SetPoint("CENTER")
-  line:SetColorTexture(0.9, 0.9, 0.9, 1)
-  line:SetRotation(math.rad(angle))
+if ns.tuf then
+  backdrop(close, 1)
+  for _, angle in ipairs({ 45, -45 }) do
+    local line = close:CreateTexture(nil, "ARTWORK")
+    line:SetSize(14, 1.5)
+    line:SetPoint("CENTER")
+    line:SetColorTexture(0.9, 0.9, 0.9, 1)
+    line:SetRotation(math.rad(angle))
+  end
+  close:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
+  close:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.1)
 end
-close:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
-close:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.1)
 close:SetScript("OnClick", function() f:Hide() end)
 
 -- Rows -----------------------------------------------------------------------------------------------------------
@@ -196,11 +211,10 @@ arrow("<", -310, unprotect)
 
 -- Text box and option --------------------------------------------------------------------------------------------
 
-local input = CreateFrame("EditBox", nil, f, "BackdropTemplate")
+local input = ns.editBox(f)
 input:SetHeight(22)
 input:SetPoint("TOPLEFT", 14, -32)
 input:SetPoint("TOPRIGHT", -14, -32)
-ns.flat(input, 0)
 input:SetFontObject(ChatFontNormal)
 input:SetTextInsets(6, 6, 0, 0)
 input:SetAutoFocus(false)
@@ -216,17 +230,22 @@ input:SetScript("OnEnterPressed", function(self)
   refreshAll()
 end)
 
-local double = CreateFrame("CheckButton", nil, f, "BackdropTemplate")
-double:SetSize(16, 16)
-double:SetPoint("BOTTOMLEFT", 18, 16)
-ns.flat(double, 0)
-double:SetCheckedTexture("Interface\\Buttons\\WHITE8x8")
-double:GetCheckedTexture():SetVertexColor(1, 0.82, 0, 1)
-double:GetCheckedTexture():ClearAllPoints()
-double:GetCheckedTexture():SetPoint("TOPLEFT", 4, -4)
-double:GetCheckedTexture():SetPoint("BOTTOMRIGHT", -4, 4)
-double:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
-double:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.08)
+local double = CreateFrame("CheckButton", nil, f, ns.tuf and "BackdropTemplate" or "UICheckButtonTemplate")
+if ns.tuf then
+  double:SetSize(16, 16)
+  double:SetPoint("BOTTOMLEFT", 18, 16)
+  ns.flat(double, 0)
+  double:SetCheckedTexture("Interface\\Buttons\\WHITE8x8")
+  double:GetCheckedTexture():SetVertexColor(1, 0.82, 0, 1)
+  double:GetCheckedTexture():ClearAllPoints()
+  double:GetCheckedTexture():SetPoint("TOPLEFT", 4, -4)
+  double:GetCheckedTexture():SetPoint("BOTTOMRIGHT", -4, 4)
+  double:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
+  double:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.08)
+else
+  double:SetSize(24, 24)
+  double:SetPoint("BOTTOMLEFT", 14, 12)
+end
 local doubleText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 doubleText:SetPoint("LEFT", double, "RIGHT", 8, 0)
 doubleText:SetText(L["Double confirmation: also ask me to type \"%s\""]:format(DELETE_ITEM_CONFIRM_STRING))
