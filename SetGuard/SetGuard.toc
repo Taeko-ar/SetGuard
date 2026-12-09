@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: SetGuard
+## Notes: Asks before you sell, trade or delete items from your equipment sets or your own list. /setguard
+## Author: Taeko
+## Version: 1.3
+## Notes-esES: Pregunta antes de vender, comerciar o destruir objetos de tus conjuntos de equipamiento o de tu propia lista. /setguard
+## Notes-esMX: Pregunta antes de vender, comerciar o destruir objetos de tus conjuntos de equipamiento o de tu propia lista. /setguard
+## SavedVariablesPerCharacter: SetGuardDB
+
+Locale.lua
+SetGuard.lua
+List.lua

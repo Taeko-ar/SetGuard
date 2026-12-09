@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: release
+          fetch-depth: 0
+
+      - name: Determine bump type
+        id: determine_bump
+        run: |
+          COMMIT_MSG=$(git log -1 --pretty=%B)
+          BUMP_TYPE="patch"
+          if [[ "$COMMIT_MSG" == *"#major"* ]]; then
+            BUMP_TYPE="major"
+          fi
+          if [[ "$COMMIT_MSG" == *"#minor"* ]]; then
+            BUMP_TYPE="minor"
+          fi
+          echo "bump_type=$BUMP_TYPE" >> $GITHUB_OUTPUT
+          echo "Bump type determined: $BUMP_TYPE"
+
+      - name: Compute next version
+        id: next_version
+        env:
+          BUMP_TYPE: ${{ steps.determine_bump.outputs.bump_type }}
+        run: |
+          CURRENT=$(sed -n 's/^## Version: *\([0-9.]*\).*/\1/p' SetGuard/SetGuard.toc | tr -d '\r')
+          IFS=. read -r MAJOR MINOR PATCH <<< "$CURRENT"
+          MAJOR=${MAJOR:-0}; MINOR=${MINOR:-0}; PATCH=${PATCH:-0}
+          case "$BUMP_TYPE" in
+            major) VERSION="$((MAJOR + 1)).0.0" ;;
+            minor) VERSION="$MAJOR.$((MINOR + 1)).0" ;;
+            *)     VERSION="$MAJOR.$MINOR.$((PATCH + 1))" ;;
+          esac
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Version: $CURRENT -> $VERSION"
+
+      # The version is committed only after the zip is built, so a failed build never burns a version.
+      - name: Apply release version
+        env:
+          VERSION: ${{ steps.next_version.outputs.version }}
+        run: sed -i "s/^## Version:.*/## Version: $VERSION/" SetGuard/SetGuard.toc
+
+      - name: Build zip
+        env:
+          VERSION: ${{ steps.next_version.outputs.version }}
+        run: |
+          mkdir -p build/SetGuard
+          cp SetGuard/*.toc SetGuard/*.lua LICENSE build/SetGuard/
+          cd build
+          zip -r "../SetGuard-v$VERSION.zip" SetGuard
+
+      - name: Commit and push changes
+        env:
+          VERSION: ${{ steps.next_version.outputs.version }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SetGuard/SetGuard.toc
+
+          git commit -m "Chore: bump version to $VERSION" || echo "No changes to commit"
+
+          git push origin HEAD:release || echo "No changes to push to release"
+          git push origin HEAD:main || echo "No changes to push to main"
+
+      - name: Publish release with checksums
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.next_version.outputs.version }}
+        run: |
+          ZIP="SetGuard-v$VERSION.zip"
+          {
+            echo "### Release Checksums"
+            echo "Verified file integrity checksums for this release:"
+            echo ""
+            echo "| File Name | SHA-256 Checksum |"
+            echo "| --- | --- |"
+            echo "| \`$ZIP\` | \`$(sha256sum "$ZIP" | awk '{print $1}')\` |"
+            echo ""
+            echo "### Installation"
+            echo "Extract the zip into \`World of Warcraft\\_forever_\\Interface\\AddOns\`, then type \`/reload\` in game."
+            echo ""
+          } > notes.md
+
+          gh release create "v$VERSION" "$ZIP" \
+            --target "$(git rev-parse HEAD)" \
+            --title "Release v$VERSION" \
+            --notes-file notes.md \
+            --generate-notes \
+            --repo "$GITHUB_REPOSITORY"
