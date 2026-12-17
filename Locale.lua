@@ -19,6 +19,12 @@ local es = {
   ["trade it"] = "comerciarlo",
   ["trade these items"] = "comerciar estos objetos",
   ["not traded: the items changed, or the trade closed."] = "no comerciado: los objetos cambiaron o el comercio se cerró.",
+  ["%s %s\n\nDisenchant it? After you confirm, click the same way again."] =
+    "%s %s\n\n¿Desencantarlo? Después de confirmar, haz el mismo clic otra vez.",
+  ["disenchant %s"] = "desencantar %s",
+  ["click the same way again to disenchant %s."] = "haz el mismo clic otra vez para desencantar %s.",
+  ["Disenchanting %s! Move to cancel."] = "¡Desencantando %s! Muévete para cancelar.",
+  ["not disenchanted: Disenchant was cancelled."] = "no desencantado: se canceló Desencantar.",
   ["Item %s"] = "Objeto %s",
   ["by name"] = "por nombre",
   ["In your bags"] = "En tus bolsas",

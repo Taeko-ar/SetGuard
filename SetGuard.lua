@@ -1,4 +1,4 @@
--- Asks before a protected item is sold, traded or deleted: items from equipment sets, plus the player's own list (List.lua).
+-- Asks before a protected item is sold, traded, disenchanted or deleted: items from equipment sets, plus the player's own list (List.lua).
 -- Items are matched by item ID or name, so every copy asks.
 -- Blizzard's and Bagnon's code isn't changed or replaced (no taint): frames of ours catch the clicks first.
 --   Sell, right-click: an invisible button over the bag item under the mouse takes only the right-click.
@@ -6,6 +6,9 @@
 --   Delete: the game's own delete dialog turns invisible (alpha 0) under our question, and a frame of ours takes its
 --     clicks; Continue shows it again, so the game still does the delete.
 --   Trade: an invisible button over the Trade button, while a protected item is in the trade.
+--   Disenchant: while Disenchant waits for its item, an invisible button over the protected bag or worn item under the
+--     mouse; also over other addons' disenchant buttons. Addons can't pick a spell's target, so Accept only takes the
+--     button away: the player clicks again. Macros and keys can't be caught: a warning when the cast starts.
 -- Not covered: items other addons sell or delete by themselves.
 
 local _, ns = ...
@@ -247,7 +250,7 @@ local function sellable(bag, slot)
   if info and not info.isLocked and not info.hasNoValue and not refundable(bag, slot, false) then return why, info end
 end
 
-local target -- the bag item button the cover is on
+local over = {} -- cover -> the bag item button it's on
 
 local cover = CreateFrame("Button", nil, UIParent)
 cover:Hide()
@@ -256,7 +259,7 @@ cover:RegisterForClicks("RightButtonUp")
 cover:SetPassThroughButtons("LeftButton", "MiddleButton", "Button4", "Button5")
 cover:SetPropagateMouseMotion(true) -- the item's tooltip and highlight still work
 cover:SetScript("OnClick", function()
-  local bag, slot = target:GetBagID(), target:GetID()
+  local bag, slot = over[cover]:GetBagID(), over[cover]:GetID()
   local why, info = sellable(bag, slot)
   if not why then return end
   local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
@@ -282,27 +285,29 @@ local function needsCover(f)
     and sellable(f:GetBagID(), f:GetID())
 end
 
-local function updateCover()
-  if target and target:IsMouseOver() and needsCover(target) then return end
-  target = nil
+-- Puts cover c over the bag item button under the mouse, if needs(button); hides it if there's none.
+local function updateCover(c, needs, level)
+  if over[c] and over[c]:IsMouseOver() and needs(over[c]) then return end
+  over[c] = nil
   for _, f in ipairs(GetMouseFoci()) do
-    if needsCover(f) then
-      target = f
+    if needs(f) then
+      over[c] = f
       -- a child of the button: stays over it when Bagnon raises its window (a level of our own ended up under it)
-      cover:SetParent(f)
-      cover:ClearAllPoints()
-      cover:SetAllPoints(f)
-      cover:SetFrameLevel(f:GetFrameLevel() + 10)
+      c:SetParent(f)
+      c:ClearAllPoints()
+      c:SetAllPoints(f)
+      c:SetFrameLevel(f:GetFrameLevel() + level)
       break
     end
   end
-  cover:SetShown(target ~= nil)
+  c:SetShown(over[c] ~= nil)
 end
 
 local watcher -- runs only at a merchant (made below)
 
 -- /setguard check, with the mouse over a bag item at a merchant: why the right-click is (not) caught
 function ns.check()
+  local target = over[cover]
   local function t(v) return tostring(v) end -- also for no value at all
   ns.msg(("merchant %s, tab %s, modifier %s, watcher %s, cover %s on %s"):format(t(MerchantFrame:IsShown()),
     t(MerchantFrame.selectedTab), t(IsModifiedClick()), t(watcher:IsShown()), t(cover:IsShown()),
@@ -361,7 +366,7 @@ drop:SetScript("OnClick", onDrop)
 drop:SetScript("OnReceiveDrag", onDrop)
 
 local function hideCovers()
-  target = nil
+  over[cover] = nil
   cover:Hide()
   drop:Hide()
 end
@@ -370,10 +375,125 @@ watcher = CreateFrame("Frame")
 watcher:Hide()
 watcher:SetScript("OnUpdate", function()
   if not MerchantFrame:IsShown() then return hideCovers() end
-  updateCover()
+  updateCover(cover, needsCover, 10)
   local dropping = cursorItem() ~= nil
   if dropping then drop:SetAllPoints(MerchantFrame) end
   drop:SetShown(dropping)
+end)
+
+-- Disenchant -----------------------------------------------------------------------------------------------------
+
+local DISENCHANT = 13262
+local agreed -- GUID of the item the player agreed to disenchant: until Disenchant stops waiting for an item ...
+local agreedUntil = 0 -- ... or, for another addon's disenchant button, until this time
+
+local function secret(v) return issecretvalue and issecretvalue(v) end -- testing or comparing these is an error
+
+-- Disenchant was cast and waits for its item
+local function disenchanting()
+  if not SpellIsTargeting() then return false end
+  local current = C_Spell.IsCurrentSpell(DISENCHANT)
+  return not secret(current) and current or false
+end
+
+local function knowsDisenchant()
+  return IsPlayerSpell and IsPlayerSpell(DISENCHANT) or IsSpellKnown and IsSpellKnown(DISENCHANT)
+end
+
+-- Why it's protected, link and GUID of the item there; nil if there's nothing to ask.
+local function breakable(loc)
+  if not C_Item.DoesItemExist(loc) then return end
+  local link, guid = C_Item.GetItemLink(loc), C_Item.GetItemGUID(loc)
+  local why = reason(C_Item.GetItemID(loc), link)
+  if why and guid ~= agreed then return why, link, guid end
+end
+
+-- The item another addon's button disenchants: its macro is "/cast Disenchant", "/use bag slot" (FojjiCore, Polestar)
+local function macroItem(f)
+  local text = f:GetAttribute("type") == "macro" and f:GetAttribute("macrotext")
+  local spell = type(text) == "string" and C_Spell.GetSpellName(DISENCHANT)
+  if not spell or not text:find(spell, 1, true) then return end
+  local bag, slot = text:match("/use (%d+) (%d+)")
+  if bag then return ItemLocation:CreateFromBagAndSlot(tonumber(bag), tonumber(slot)) end
+end
+
+-- The item a click on f would disenchant, if any; true: f is another addon's disenchant button
+local function clickItem(f)
+  if f:IsForbidden() or not f:IsVisible() then return end
+  local loc = macroItem(f)
+  if loc then return loc, true end
+  if IsModifiedClick() or not disenchanting() then return end
+  if isBagItem(f) then return ItemLocation:CreateFromBagAndSlot(f:GetBagID(), f:GetID()) end
+  local name = f:GetName() -- Blizzard's character slots (TUF shows these too)
+  if name and name:find("^Character.+Slot$") and not name:find("^CharacterBag") then
+    return ItemLocation:CreateFromEquipmentSlot(f:GetID())
+  end
+end
+
+local function needsBreakCover(f)
+  local loc = clickItem(f)
+  return loc and breakable(loc)
+end
+
+local breakCover = CreateFrame("Button", nil, UIParent)
+breakCover:Hide()
+breakCover:EnableMouse(true)
+breakCover:RegisterForClicks("AnyUp")
+breakCover:SetPropagateMouseMotion(true)
+breakCover:SetScript("OnClick", function()
+  local loc, byButton = clickItem(over[breakCover])
+  if not loc then return end
+  local why, link, guid = breakable(loc)
+  if not why then return end
+  confirm(L["%s %s\n\nDisenchant it? After you confirm, click the same way again."]:format(link, why),
+    L["disenchant %s"]:format(link), function()
+      if not byButton and not disenchanting() then return end
+      agreed, agreedUntil = guid, byButton and GetTime() + 15 or 0
+      ns.msg(L["click the same way again to disenchant %s."]:format(link))
+      return true
+    end, L["not disenchanted: Disenchant was cancelled."])
+end)
+
+-- Macros and keys can't be caught, and addons can't stop a cast: these only warn when the cast starts.
+local used -- the last item used or picked up, if it's protected and not agreed to: { link, at = time }
+
+local function noteItem(loc)
+  local why, link = breakable(loc)
+  used = why and { link = link, at = GetTime() } or nil
+end
+local function noteBag(bag, slot) if bag and slot then noteItem(ItemLocation:CreateFromBagAndSlot(bag, slot)) end end
+local function noteWorn(slot) if slot then noteItem(ItemLocation:CreateFromEquipmentSlot(slot)) end end
+local function noteName(item) -- name, link or ID
+  local _, link
+  if item then _, link = C_Item.GetItemInfo(item) end
+  local why = link and reason(tonumber(link:match("item:(%d+)")), link)
+  used = why and { link = link, at = GetTime() } or nil
+end
+for _, h in ipairs({ { C_Container, "UseContainerItem", noteBag }, { C_Container, "PickupContainerItem", noteBag },
+  { _G, "UseInventoryItem", noteWorn }, { _G, "PickupInventoryItem", noteWorn },
+  { C_Item, "UseItemByName", noteName }, { _G, "UseItemByName", noteName }, { _G, "SpellTargetItem", noteName } }) do
+  if h[1][h[2]] then hooksecurefunc(h[1], h[2], h[3]) end
+end
+
+local breakWatcher = CreateFrame("Frame") -- always runs; without Disenchant it only asks about the spell
+breakWatcher:SetScript("OnUpdate", function()
+  local targeting = disenchanting()
+  if agreed and not targeting and GetTime() > agreedUntil then agreed = nil end
+  if targeting or knowsDisenchant() then return updateCover(breakCover, needsBreakCover, 11) end -- over the sell cover
+  over[breakCover] = nil
+  breakCover:Hide()
+end)
+breakWatcher:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
+breakWatcher:SetScript("OnEvent", function(_, _, _, _, spellID)
+  if secret(spellID) or spellID ~= DISENCHANT then return end
+  agreed = nil -- one cast
+  if used and GetTime() - used.at < 2 then
+    local text = L["Disenchanting %s! Move to cancel."]:format(used.link)
+    RaidNotice_AddMessage(RaidWarningFrame, text, { r = 1, g = 0.1, b = 0.1 })
+    PlaySound(SOUNDKIT.RAID_WARNING, "Master")
+    ns.msg(text)
+  end
+  used = nil
 end)
 
 -- Delete ---------------------------------------------------------------------------------------------------------
